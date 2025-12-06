@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Selfie + Location Capture (Consent Required)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;padding:1rem;background:#f7f7fb;color:#111}
+    .card{max-width:720px;margin:1rem auto;padding:1rem;border-radius:12px;background:#fff;box-shadow:0 6px 18px rgba(10,10,20,0.06)}
+    video, canvas{max-width:100%;border-radius:10px;background:#000}
+    .row{display:flex;gap:0.5rem;flex-wrap:wrap}
+    button{padding:0.6rem 0.9rem;border-radius:8px;border:0;cursor:pointer}
+    .primary{background:#0b74ff;color:#fff}
+    .muted{background:#e9eefc;color:#0b74ff}
+    .danger{background:#ef4444;color:#fff}
+    .info{background:#f3f4f6;color:#111}
+    .small{font-size:0.9rem;color:#555}
+    label{display:block;margin-bottom:0.5rem;font-weight:600}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Capture selfie & share location</h2>
+    <p class="small">This page <strong>requires your explicit permission</strong> to access camera and location. It will show a preview and then you can choose to send the data to the admin. This cannot run silently — browser permission is required.</p>
+
+    <div id="consent">
+      <p class="small">By clicking <strong>Start</strong> you consent to this page using your camera and location for the stated purpose.</p>
+      <div class="row">
+        <button id="start" class="primary">Start</button>
+        <button id="explain" class="muted">Why permissions?</button>
+      </div>
+    </div>
+
+    <div id="stage" style="display:none;margin-top:1rem">
+      <label>Live camera preview</label>
+      <video id="video" autoplay playsinline></video>
+
+      <div style="height:8px"></div>
+      <div class="row">
+        <button id="capture" class="primary">Capture selfie</button>
+        <button id="stopCam" class="danger">Stop camera</button>
+      </div>
+
+      <div id="previewArea" style="display:none;margin-top:1rem">
+        <label>Captured photo</label>
+        <canvas id="photoCanvas"></canvas>
+        <p class="small" id="locText"></p>
+        <div class="row" style="margin-top:0.5rem">
+          <button id="upload" class="primary">Upload to server (recommended)</button>
+          <button id="download" class="info">Download photo</button>
+          <button id="waOpen" class="muted">Open WhatsApp chat (no photo attached)</button>
+        </div>
+      </div>
+
+      <div id="status" class="small" style="margin-top:0.5rem"></div>
+    </div>
+  </div>
+
+  <script>
+    // IMPORTANT: This tool intentionally requires explicit consent and shows a preview.
+    // It DOES NOT silently capture or send data without user action.
+
+    const startBtn = document.getElementById('start');
+    const explainBtn = document.getElementById('explain');
+    const stage = document.getElementById('stage');
+    const video = document.getElementById('video');
+    const captureBtn = document.getElementById('capture');
+    const stopCamBtn = document.getElementById('stopCam');
+    const previewArea = document.getElementById('previewArea');
+    const canvas = document.getElementById('photoCanvas');
+    const locText = document.getElementById('locText');
+    const uploadBtn = document.getElementById('upload');
+    const downloadBtn = document.getElementById('download');
+    const waOpenBtn = document.getElementById('waOpen');
+    const status = document.getElementById('status');
+
+    let stream = null;
+    let currentPosition = null;
+    let capturedBlobUrl = null;
+    let capturedBlob = null;
+
+    // Replace this with the admin WhatsApp number in full international format (no + or dashes).
+    // Example for India: 919226031798 (country code 91 + number). The user provided: 9226031798 but
+    // browser-based click-to-chat requires full international number. Adjust as needed.
+    const ADMIN_WA_NUMBER = '9226031798';
+
+    startBtn.addEventListener('click', async () => {
+      document.getElementById('consent').style.display = 'none';
+      stage.style.display = 'block';
+      status.textContent = 'Requesting camera and location permission...';
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        video.srcObject = stream;
+        status.textContent = 'Camera access granted. You may capture a selfie.';
+      } catch (err) {
+        status.textContent = 'Camera access denied or not available: ' + err.message;
+      }
+
+      if ('geolocation' in navigator) {
+        navigator.geolocation.getCurrentPosition((pos) => {
+          currentPosition = pos.coords;
+          locText.textContent = `Location: ${currentPosition.latitude.toFixed(6)}, ${currentPosition.longitude.toFixed(6)} (accuracy ~${pos.coords.accuracy}m)`;
+        }, (err) => {
+          locText.textContent = 'Location not available or permission denied: ' + err.message;
+        }, { enableHighAccuracy: true, timeout: 10000 });
+      } else {
+        locText.textContent = 'Geolocation API not supported in this browser.';
+      }
+    });
+
+    explainBtn.addEventListener('click', () => {
+      alert('Browsers require explicit permission to use camera and location. This page will only capture data after you click Capture, and you will see a preview before anything is uploaded or sent.');
+    });
+
+    captureBtn.addEventListener('click', () => {
+      if (!stream) { status.textContent = 'No camera stream available.'; return; }
+      const track = stream.getVideoTracks()[0];
+      const settings = track.getSettings();
+      const w = settings.width || video.videoWidth || 640;
+      const h = settings.height || video.videoHeight || 480;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, w, h);
+      previewArea.style.display = 'block';
+
+      canvas.toBlob((blob) => {
+        capturedBlob = blob;
+        if (capturedBlobUrl) URL.revokeObjectURL(capturedBlobUrl);
+        capturedBlobUrl = URL.createObjectURL(blob);
+      }, 'image/jpeg', 0.92);
+
+      status.textContent = 'Captured. You can now upload, download, or open WhatsApp to notify admin.';
+    });
+
+    stopCamBtn.addEventListener('click', () => {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        video.srcObject = null;
+        status.textContent = 'Camera stopped.';
+      }
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      if (!capturedBlob) { status.textContent = 'No photo to download.'; return; }
+      const a = document.createElement('a');
+      a.href = capturedBlobUrl;
+      a.download = 'selfie.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+
+    // Upload to server endpoint (placeholder). The server must return a JSON with { imageUrl: 'https://...' }
+    uploadBtn.addEventListener('click', async () => {
+      if (!capturedBlob) { status.textContent = 'No photo to upload.'; return; }
+      status.textContent = 'Uploading...';
+
+      const form = new FormData();
+      form.append('photo', capturedBlob, 'selfie.jpg');
+      if (currentPosition) {
+        form.append('latitude', currentPosition.latitude);
+        form.append('longitude', currentPosition.longitude);
+      }
+      form.append('timestamp', new Date().toISOString());
+
+      try {
+        // IMPORTANT: Replace /upload with your real server endpoint, which stores the image and returns an imageUrl.
+        const resp = await fetch('/upload', {
+          method: 'POST',
+          body: form
+        });
+        if (!resp.ok) throw new Error('Upload failed: ' + resp.statusText);
+        const j = await resp.json();
+        status.textContent = 'Uploaded. Server returned: ' + (j.imageUrl || 'no imageUrl');
+
+        // If the  server returned a public image URL, the next line opens WhatsApp chat with a prefilled message including the link.
+        if (j.imageUrl) {
+          const text = encodeURIComponent('New selfie + location uploaded:\n' + (currentPosition ? `https://www.google.com/maps?q=${currentPosition.latitude},${currentPosition.longitude}` : 'Location not available') + '\nImage: ' + j.imageUrl);
+          const waLink = `https://wa.me/${ADMIN_WA_NUMBER}?text=${text}`;
+          window.open(waLink, '_blank');
+        }
+
+      } catch (err) {
+        status.textContent = 'Upload error: ' + err.message + '. The endpoint /upload is a placeholder. See instructions.';
+      }
+    });
+
+    // Open WhatsApp chat with prefilled text. Note: WhatsApp web or mobile will open; media cannot be attached via URL in this method.
+    waOpenBtn.addEventListener('click', () => {
+      const mapLink = currentPosition ? `https://www.google.com/maps?q=${currentPosition.latitude},${currentPosition.longitude}` : 'Location not available';
+      const text = encodeURIComponent('I am sharing my selfie + location:\n' + mapLink + '\n(Please note: image not attached. Upload to server first if you want the photo included.)');
+      const waLink = `https://wa.me/${ADMIN_WA_NUMBER}?text=${text}`;
+      window.open(waLink, '_blank');
+    });
+
+    // Notes for deployment printed to console for developer convenience
+    console.log(`Important:
+- This page requires HTTPS (getUserMedia and geolocation are often blocked on insecure origins).
+- Replace /upload with your server endpoint that stores the image and returns { imageUrl }.
+- For automated WhatsApp messages with media, integrate a WhatsApp Business API provider (Twilio, Meta Business API) on the server side — client-side cannot attach files through wa.me links.
+- Do not attempt to capture or send data without explicit user consent. Covert capture is unethical and may be illegal.
+  </script>
+</body>
+</html>          
